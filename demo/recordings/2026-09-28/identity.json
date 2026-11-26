@@ -1,0 +1,41 @@
+{
+  "recorded_utc": "2026-09-28T20:40:53Z",
+  "source_repository": "openradis/radis-monorepo",
+  "script_commit": "c6a2da7ef362459a497fccb5d9f541ba487764e3",
+  "binary_build_commit": "14f50c78df84d9afa584abc29a5d77eb2739795a",
+  "runtime_sources_unchanged_since_build": true,
+  "build_command": "cargo build --locked --offline --release -p radis-edge -p stampede",
+  "cmake": "cmake version 4.4.3",
+  "features": "manifest defaults; no additional --features",
+  "target": "x86_64-unknown-linux-gnu",
+  "rustc": [
+    "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "binary: rustc",
+    "commit-hash: 48a229ceaefd4985c50990b14116b6d856af0985",
+    "commit-date: 2026-09-01",
+    "host: x86_64-unknown-linux-gnu",
+    "release: 1.98.1",
+    "LLVM version: 22.1.8"
+  ],
+  "cargo": "cargo 1.98.1 (797e8a9bc 2026-08-05)",
+  "os": "Linux Mint 22.3 (Ubuntu noble)",
+  "kernel": "7.0.0-31-generic",
+  "cpu": "AMD Ryzen 9 7900, 12 cores / 24 logical CPUs",
+  "timing_conditions": "shared local workstation; no CPU pinning; not a performance comparison",
+  "soft_fd_limit": 8192,
+  "origin": "127.0.0.1:3000; --delay-ms 300",
+  "edge": "127.0.0.1:8080; --auth-token demo-secret; --invalidate-origin http://127.0.0.1:8080; remaining options at defaults",
+  "requests": 2000,
+  "concurrency": 2000,
+  "cold_key": "/article/42",
+  "lock_sha256": "5522daaf6bebbb9078dc130e03701582bd78f58fdbd3175ca59456031764d520",
+  "script_sha256": "5d29e67215e18fe97e649b60e10d03e39858a2ab87f7379241457380c0e24c2f",
+  "binary_sha256": {
+    "radis-edge": "161efd3dbaa148ad22eb175f94b5e0295caa1a0d538fc1f37df5f5ba405b4589",
+    "origin": "ea9fc7da0b61a19d722c79b3579893c668e15e6426dc2d6d75c74e08eed350c3",
+    "blast": "ae237cededfb4c4dfae3c2ccdfa875641eb348be12a655065974801d6ee55840"
+  },
+  "publication_scope": "private integration source and locked workspace graph; no registry-only install or public availability proof",
+  "transcript_sha256": "c962e495e2d1c256f2a35fc84c7ad51f518c21c15a2089a39b321bdeb4633949",
+  "script_exit_code": 0
+}

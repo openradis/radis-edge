@@ -1,0 +1,615 @@
+--- upstream/Cargo.toml
++++ openradis/Cargo.toml
+@@ -7,12 +7,13 @@
+ #
+ # If you are reading this file be aware that the original Cargo.toml
+ # will likely look very different (and much more reasonable).
+-# See Cargo.toml.orig for the original contents.
++# OpenRADIS YAML-free patch; see UPSTREAM.json and PATCH-NOTES.txt.
+ 
+ [package]
+ edition = "2021"
+ name = "pingora-core"
+ version = "0.9.1"
++publish = false
+ authors = ["Yuchen Wu <yuchen@cloudflare.com>"]
+ build = false
+ exclude = ["tests/*"]
+@@ -112,11 +113,6 @@
+ [dependencies.bytes]
+ version = "1.0"
+
+-[dependencies.chrono]
+-version = "~0.4.31"
+-features = ["alloc"]
+-default-features = false
+-
+ [dependencies.clap]
+ version = "4.5"
+ features = ["derive"]
+@@ -227,9 +223,6 @@
+ version = "1.0"
+ features = ["derive"]
+ 
+-[dependencies.serde_yaml]
+-version = "0.9"
+-
+ [dependencies.sfv]
+ version = "0.10.4"
+ 
+--- upstream/src/protocols/http/date.rs
++++ openradis/src/protocols/http/date.rs
+@@ -12,14 +12,12 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+
+-use chrono::DateTime;
+ use http::header::HeaderValue;
+ use std::cell::RefCell;
+ use std::time::{Duration, SystemTime};
+
+-fn to_date_string(epoch_sec: i64) -> String {
+-    let dt = DateTime::from_timestamp(epoch_sec, 0).unwrap();
+-    dt.format("%a, %d %b %Y %H:%M:%S GMT").to_string()
++fn to_date_string(epoch: Duration) -> String {
++    httpdate::fmt_http_date(SystemTime::UNIX_EPOCH + epoch)
+ }
+
+ struct CacheableDate {
+@@ -33,7 +31,7 @@
+             .duration_since(SystemTime::UNIX_EPOCH)
+             .unwrap();
+         CacheableDate {
+-            h1_date: HeaderValue::from_str(&to_date_string(d.as_secs() as i64)).unwrap(),
++            h1_date: HeaderValue::from_str(&to_date_string(d)).unwrap(),
+             epoch: d,
+         }
+     }
+@@ -41,7 +39,7 @@
+     pub fn update(&mut self, d_now: Duration) {
+         if d_now.as_secs() != self.epoch.as_secs() {
+             self.epoch = d_now;
+-            self.h1_date = HeaderValue::from_str(&to_date_string(d_now.as_secs() as i64)).unwrap();
++            self.h1_date = HeaderValue::from_str(&to_date_string(d_now)).unwrap();
+         }
+     }
+
+@@ -71,15 +69,14 @@
+         HeaderValue::from_str(&to_date_string(
+             SystemTime::now()
+                 .duration_since(SystemTime::UNIX_EPOCH)
+-                .unwrap()
+-                .as_secs() as i64,
++                .unwrap(),
+         ))
+         .unwrap()
+     }
+
+     #[test]
+     fn test_date_string() {
+-        let date_str = to_date_string(1);
++        let date_str = to_date_string(Duration::from_secs(1));
+         assert_eq!("Thu, 01 Jan 1970 00:00:01 GMT", date_str);
+     }
+
+--- upstream/src/server/configuration/mod.rs
++++ openradis/src/server/configuration/mod.rs
+@@ -12,6 +12,8 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+ 
++// Modified by OpenRADIS: YAML-free configuration; see PATCH-NOTES.txt.
++
+ //! Server configurations
+ //!
+ //! Server configurations define startup settings such as:
+@@ -20,13 +22,11 @@
+ //! * Error log file path
+ 
+ use clap::Parser;
+-use log::{debug, trace};
+-use pingora_error::{Error, ErrorType::*, OrErr, Result};
++use pingora_error::{Error, ErrorType::*, Result};
+ pub use pingora_runtime::RuntimeMetricsPollTimeHistogramScale;
+ use pingora_runtime::{RuntimeMetricsOpts, RuntimeOpts};
+ use serde::{Deserialize, Serialize};
+ use std::ffi::OsString;
+-use std::fs;
+ use std::num::NonZeroU64;
+ use std::path::PathBuf;
+ use std::time::Duration;
+@@ -37,8 +37,8 @@
+ 
+ /// The configuration file
+ ///
+-/// Pingora configuration files are by default YAML files, but any key value format can potentially
+-/// be used.
++/// OpenRADIS supplies this configuration as a Rust value. This local patch
++/// disables YAML loading; other Serde formats can be used by explicit callers.
+ ///
+ /// # Extension
+ /// New keys can be added to the configuration files which this configuration object will ignore.
+@@ -310,30 +310,28 @@
+ }
+ 
+ impl ServerConf {
+-    // Does not has to be async until we want runtime reload
+-    pub fn load_from_yaml<P>(path: P) -> Result<Self>
++    /// YAML file loading is disabled in OpenRADIS's parser-free build.
++    /// Always fails before reading the supplied path.
++    pub fn load_from_yaml<P>(_path: P) -> Result<Self>
+     where
+         P: AsRef<std::path::Path> + std::fmt::Display,
+     {
+-        let conf_str = fs::read_to_string(&path).or_err_with(ReadError, || {
+-            format!("Unable to read conf file from {path}")
+-        })?;
+-        debug!("Conf file read from {path}");
+-        Self::from_yaml(&conf_str)
+-    }
+-
+-    pub fn load_yaml_with_opt_override(opt: &Opt) -> Result<Self> {
+-        if let Some(path) = &opt.conf {
+-            let mut conf = Self::load_from_yaml(path)?;
+-            conf.merge_with_opt(opt);
+-            Ok(conf)
+-        } else {
+-            Error::e_explain(ReadError, "No path specified")
+-        }
+-    }
+-
++        Self::from_yaml("")
++    }
++
++    /// YAML file options are rejected; use `Server::new_with_opt_and_conf`.
++    pub fn load_yaml_with_opt_override(_opt: &Opt) -> Result<Self> {
++        Self::from_yaml("")
++    }
++
++    /// Construct the same version-1 defaults without deserializing YAML.
+     pub fn new() -> Option<Self> {
+-        Self::from_yaml("---\nversion: 1").ok()
++        Self {
++            version: 1,
++            ..Self::default()
++        }
++        .validate()
++        .ok()
+     }
+ 
+     pub fn new_with_opt_override(opt: &Opt) -> Option<Self> {
+@@ -347,18 +345,13 @@
+         }
+     }
+ 
+-    pub fn from_yaml(conf_str: &str) -> Result<Self> {
+-        trace!("Read conf file: {conf_str}");
+-        let conf: ServerConf = serde_yaml::from_str(conf_str).or_err_with(ReadError, || {
+-            format!("Unable to parse yaml conf {conf_str}")
+-        })?;
+-
+-        trace!("Loaded conf: {conf:?}");
+-        conf.validate()
+-    }
+-
+-    pub fn to_yaml(&self) -> String {
+-        serde_yaml::to_string(self).unwrap()
++    /// YAML parsing is disabled in OpenRADIS's parser-free build.
++    /// The input is neither parsed nor included in the error.
++    pub fn from_yaml(_conf_str: &str) -> Result<Self> {
++        Error::e_explain(
++            ReadError,
++            "YAML configuration is disabled in the OpenRADIS Pingora build; supply ServerConf directly",
++        )
+     }
+ 
+     pub fn validate(self) -> Result<Self> {
+@@ -458,291 +451,134 @@
+ mod tests {
+     use super::*;
+ 
+-    fn init_log() {
+-        let _ = env_logger::builder().is_test(true).try_init();
+-    }
+-
+     #[test]
+-    fn not_a_test_i_cannot_write_yaml_by_hand() {
+-        init_log();
++    fn yaml_input_and_file_options_are_rejected_without_reading() {
++        const SECRET: &str = "YAML_SECRET_SENTINEL";
++        let error = ServerConf::from_yaml(SECRET).unwrap_err().to_string();
++        assert!(error.contains("YAML configuration is disabled"));
++        assert!(!error.contains(SECRET));
++        let missing = "/nonexistent/openradis-config-sentinel.yaml";
++        let error = ServerConf::load_from_yaml(missing).unwrap_err().to_string();
++        assert!(error.contains("YAML configuration is disabled"));
++        assert!(!error.contains(missing));
++        let opt = Opt {
++            conf: Some(missing.into()),
++            ..Opt::default()
++        };
++        assert!(ServerConf::load_yaml_with_opt_override(&opt).is_err());
++        assert!(crate::server::Server::new(Some(opt)).is_err());
++    }
++
++    #[test]
++    fn default_server_constructors_work_without_yaml() {
++        for opt in [None, Some(Opt::default())] {
++            let server = crate::server::Server::new(opt).unwrap();
++            assert_eq!(server.configuration.version, 1);
++            assert_eq!(server.configuration.max_retries, DEFAULT_MAX_RETRIES);
++        }
++        let conf = ServerConf::new().unwrap();
++        assert!(conf.client_bind_to_ipv4.is_empty());
++        assert!(conf.client_bind_to_ipv6.is_empty());
++        assert_eq!(conf.pid_file, "/tmp/pingora.pid");
++        assert_eq!(
++            conf.fast_timeout_to_tokio_threshold_seconds,
++            Some(pingora_timeout::fast_timeout::DEFAULT_FAST_TIMEOUT_TO_TOKIO_THRESHOLD.as_secs())
++        );
++        let opt = Opt {
++            daemon: true,
++            ..Opt::default()
++        };
++        assert!(ServerConf::new_with_opt_override(&opt).unwrap().daemon);
++    }
++
++    #[test]
++    fn programmatic_server_configuration_is_preserved() {
+         let conf = ServerConf {
+-            version: 1,
+-            client_bind_to_ipv4: vec!["1.2.3.4".to_string(), "5.6.7.8".to_string()],
+-            client_bind_to_ipv6: vec![],
+-            ca_file: None,
+-            #[cfg(feature = "s2n")]
+-            s2n_config_cache_size: None,
+-            daemon: false,
+-            error_log: None,
+-            upstream_debug_ssl_keylog: false,
+-            pid_file: "".to_string(),
+-            upgrade_sock: "".to_string(),
+-            user: None,
+-            group: None,
+-            working_directory: None,
+-            threads: 1,
+-            listener_tasks_per_fd: 1,
+-            work_stealing: true,
+-            runtime_enable_alt_timer: false,
+-            upstream_keepalive_pool_size: 4,
+-            upstream_connect_offload_threadpools: None,
+-            upstream_connect_offload_thread_per_pool: None,
+-            downstream_tls_offload_threadpools: None,
+-            downstream_tls_offload_thread_per_pool: None,
+-            grace_period_seconds: None,
+-            graceful_shutdown_timeout_seconds: None,
+-            max_retries: 1,
+-            upgrade_sock_connect_accept_max_retries: None,
+-            max_blocking_threads: None,
+-            blocking_threads_ttl_seconds: None,
+-            fast_timeout_to_tokio_threshold_seconds: Some(
+-                pingora_timeout::fast_timeout::DEFAULT_FAST_TIMEOUT_TO_TOKIO_THRESHOLD.as_secs(),
++            threads: 3,
++            working_directory: Some("/var/lib/pingora".into()),
++            fast_timeout_to_tokio_threshold_seconds: None,
++            ..ServerConf::default()
++        };
++        let server = crate::server::Server::new_with_opt_and_conf(Opt::default(), conf);
++        assert_eq!(server.configuration.threads, 3);
++        assert_eq!(
++            server.configuration.working_directory.as_deref(),
++            Some(std::path::Path::new("/var/lib/pingora"))
++        );
++        assert_eq!(
++            server.configuration.fast_timeout_to_tokio_threshold_seconds,
++            None
++        );
++    }
++
++    #[test]
++    fn threadpool_settings_are_preserved_and_zero_disables_offload() {
++        let mut conf = ServerConf {
++            upstream_connect_offload_threadpools: Some(2),
++            upstream_connect_offload_thread_per_pool: Some(3),
++            downstream_tls_offload_threadpools: Some(4),
++            downstream_tls_offload_thread_per_pool: Some(5),
++            ..ServerConf::default()
++        };
++        assert_eq!(conf.upstream_connect_offload_threadpool(), Some((2, 3)));
++        assert_eq!(conf.downstream_tls_offload_threadpool(), Some((4, 5)));
++        conf.upstream_connect_offload_thread_per_pool = Some(0);
++        conf.downstream_tls_offload_threadpools = Some(0);
++        assert_eq!(conf.upstream_connect_offload_threadpool(), None);
++        assert_eq!(conf.downstream_tls_offload_threadpool(), None);
++    }
++
++    #[test]
++    fn runtime_settings_and_validation_are_preserved() {
++        let conf = ServerConf {
++            runtime_enable_alt_timer: true,
++            runtime_metrics_poll_time_histogram: true,
++            runtime_metrics_poll_time_histogram_scale: Some(
++                RuntimeMetricsPollTimeHistogramScale::Log,
+             ),
+-            runtime_metrics_poll_time_histogram: false,
+-            runtime_metrics_poll_time_histogram_scale: None,
+-            runtime_metrics_poll_time_histogram_resolution_micros: None,
+-            runtime_metrics_poll_time_histogram_buckets: None,
+-            daemon_ready_timeout_seconds: None,
+-            daemon_wait_for_ready: false,
+-            daemon_notify_timeout_seconds: None,
+-        };
+-        // cargo test -- --nocapture not_a_test_i_cannot_write_yaml_by_hand
+-        println!("{}", conf.to_yaml());
+-    }
+-
+-    #[test]
+-    fn test_load_file() {
+-        init_log();
+-        let conf_str = r#"
+----
+-version: 1
+-client_bind_to_ipv4:
+-    - 1.2.3.4
+-    - 5.6.7.8
+-client_bind_to_ipv6: []
+-        "#
+-        .to_string();
+-        let conf = ServerConf::from_yaml(&conf_str).unwrap();
+-        assert_eq!(2, conf.client_bind_to_ipv4.len());
+-        assert_eq!(0, conf.client_bind_to_ipv6.len());
+-        assert_eq!(1, conf.version);
+-    }
+-
+-    #[test]
+-    fn test_default() {
+-        init_log();
+-        let conf_str = r#"
+----
+-version: 1
+-        "#
+-        .to_string();
+-        let conf = ServerConf::from_yaml(&conf_str).unwrap();
+-        assert_eq!(0, conf.client_bind_to_ipv4.len());
+-        assert_eq!(0, conf.client_bind_to_ipv6.len());
+-        assert_eq!(1, conf.version);
+-        assert_eq!(DEFAULT_MAX_RETRIES, conf.max_retries);
+-        assert_eq!("/tmp/pingora.pid", conf.pid_file);
+-        assert_eq!(
+-            Some(pingora_timeout::fast_timeout::DEFAULT_FAST_TIMEOUT_TO_TOKIO_THRESHOLD.as_secs()),
+-            conf.fast_timeout_to_tokio_threshold_seconds
+-        );
+-    }
+-
+-    #[test]
+-    fn test_runtime_enable_alt_timer_config() {
+-        init_log();
+-        let conf_str = r#"
+----
+-version: 1
+-runtime_enable_alt_timer: true
+-        "#;
+-
+-        let conf = ServerConf::from_yaml(conf_str).unwrap();
+-        assert!(conf.runtime_enable_alt_timer);
+-    }
+-
+-    #[test]
+-    fn test_offload_threadpool_config() {
+-        init_log();
+-        let conf_str = r#"
+----
+-version: 1
+-upstream_connect_offload_threadpools: 2
+-upstream_connect_offload_thread_per_pool: 3
+-downstream_tls_offload_threadpools: 4
+-downstream_tls_offload_thread_per_pool: 5
+-        "#;
+-
+-        let conf = ServerConf::from_yaml(conf_str).unwrap();
+-        assert_eq!(Some((2, 3)), conf.upstream_connect_offload_threadpool());
+-        assert_eq!(Some((4, 5)), conf.downstream_tls_offload_threadpool());
+-    }
+-
+-    #[test]
+-    fn test_offload_threadpool_config_zero_disables() {
+-        init_log();
+-        let conf_str = r#"
+----
+-version: 1
+-upstream_connect_offload_threadpools: 2
+-upstream_connect_offload_thread_per_pool: 0
+-downstream_tls_offload_threadpools: 0
+-downstream_tls_offload_thread_per_pool: 5
+-        "#;
+-
+-        let conf = ServerConf::from_yaml(conf_str).unwrap();
+-        assert_eq!(None, conf.upstream_connect_offload_threadpool());
+-        assert_eq!(None, conf.downstream_tls_offload_threadpool());
+-    }
+-
+-    #[test]
+-    fn test_runtime_opts_from_config() {
+-        init_log();
+-        let conf_str = r#"
+----
+-version: 1
+-runtime_enable_alt_timer: true
+-runtime_metrics_poll_time_histogram: true
+-runtime_metrics_poll_time_histogram_scale: log
+-runtime_metrics_poll_time_histogram_resolution_micros: 20
+-runtime_metrics_poll_time_histogram_buckets: 16
+-        "#;
+-
+-        let conf = ServerConf::from_yaml(conf_str).unwrap();
++            runtime_metrics_poll_time_histogram_resolution_micros: Some(20),
++            runtime_metrics_poll_time_histogram_buckets: Some(16),
++            max_blocking_threads: Some(64),
++            blocking_threads_ttl_seconds: Some(30),
++            ..ServerConf::default()
++        }
++        .validate()
++        .unwrap();
+         let opts = conf.runtime_opts();
+         assert!(opts.enable_alt_timer);
+         assert!(opts.metrics.poll_time_histogram);
+         assert_eq!(
+-            Some(RuntimeMetricsPollTimeHistogramScale::Log),
+-            opts.metrics.poll_time_histogram_scale
++            opts.metrics.poll_time_histogram_scale,
++            Some(RuntimeMetricsPollTimeHistogramScale::Log)
+         );
+         assert_eq!(
+-            Some(Duration::from_micros(20)),
+-            opts.metrics.poll_time_histogram_resolution
++            opts.metrics.poll_time_histogram_resolution,
++            Some(Duration::from_micros(20))
+         );
+-        assert_eq!(Some(16), opts.metrics.poll_time_histogram_buckets);
++        assert_eq!(opts.metrics.poll_time_histogram_buckets, Some(16));
+         #[cfg(feature = "dial9")]
+         assert!(opts.dial9.is_none());
+-    }
+-
+-    #[test]
+-    fn test_working_directory_deserializes_from_yaml_string() {
+-        init_log();
+-        let conf_str = r#"
+----
+-version: 1
+-daemon: true
+-working_directory: /var/lib/pingora
+-        "#;
+-
+-        let conf = ServerConf::from_yaml(conf_str).unwrap();
+-        assert_eq!(
+-            conf.working_directory.as_deref(),
+-            Some(std::path::Path::new("/var/lib/pingora"))
+-        );
+-
+-        let yaml = serde_yaml::to_value(&conf).unwrap();
+-        assert_eq!(
+-            yaml.get("working_directory"),
+-            Some(&serde_yaml::Value::String("/var/lib/pingora".to_string()))
+-        );
+-    }
+-
+-    #[test]
+-    fn test_zero_max_blocking_threads_is_rejected() {
+-        init_log();
+-        let conf_str = r#"
+----
+-version: 1
+-max_blocking_threads: 0
+-        "#;
+-        let result = ServerConf::from_yaml(conf_str);
+-        assert!(
+-            result.is_err(),
+-            "max_blocking_threads: 0 should fail validation"
+-        );
+-    }
+-
+-    #[test]
+-    fn test_valid_max_blocking_threads() {
+-        init_log();
+-        let conf_str = r#"
+----
+-version: 1
+-max_blocking_threads: 64
+-blocking_threads_ttl_seconds: 30
+-        "#;
+-        let conf = ServerConf::from_yaml(conf_str).unwrap();
+-        assert_eq!(Some(64), conf.max_blocking_threads);
+-        assert_eq!(Some(30), conf.blocking_threads_ttl_seconds);
+-    }
+-
+-    #[test]
+-    fn test_fast_timeout_to_tokio_threshold_config() {
+-        init_log();
+-        let conf_str = r#"
+----
+-version: 1
+-fast_timeout_to_tokio_threshold_seconds: 120
+-        "#;
+-        let conf = ServerConf::from_yaml(conf_str).unwrap();
+-        assert_eq!(Some(120), conf.fast_timeout_to_tokio_threshold_seconds);
+-    }
+-
+-    #[test]
+-    fn test_fast_timeout_to_tokio_threshold_can_be_disabled() {
+-        init_log();
+-        let conf_str = r#"
+----
+-version: 1
+-fast_timeout_to_tokio_threshold_seconds:
+-        "#;
+-        let conf = ServerConf::from_yaml(conf_str).unwrap();
+-        assert_eq!(None, conf.fast_timeout_to_tokio_threshold_seconds);
+-    }
+-
+-    #[test]
+-    fn test_runtime_poll_time_histogram_config() {
+-        init_log();
+-        let conf_str = r#"
+----
+-version: 1
+-runtime_metrics_poll_time_histogram: true
+-runtime_metrics_poll_time_histogram_scale: log
+-runtime_metrics_poll_time_histogram_resolution_micros: 20
+-runtime_metrics_poll_time_histogram_buckets: 16
+-        "#;
+-
+-        let conf = ServerConf::from_yaml(conf_str).unwrap();
+-        assert!(conf.runtime_metrics_poll_time_histogram);
+-        assert_eq!(
+-            Some(RuntimeMetricsPollTimeHistogramScale::Log),
+-            conf.runtime_metrics_poll_time_histogram_scale
+-        );
+-        assert_eq!(
+-            Some(20),
+-            conf.runtime_metrics_poll_time_histogram_resolution_micros
+-        );
+-        assert_eq!(Some(16), conf.runtime_metrics_poll_time_histogram_buckets);
+-    }
+-
+-    #[test]
+-    fn test_runtime_poll_time_histogram_bucket_limit() {
+-        init_log();
+-        let conf_str = format!(
+-            r#"
+----
+-version: 1
+-runtime_metrics_poll_time_histogram: true
+-runtime_metrics_poll_time_histogram_buckets: {}
+-        "#,
+-            MAX_RUNTIME_METRICS_POLL_TIME_HISTOGRAM_BUCKETS + 1
+-        );
+-
+-        let result = ServerConf::from_yaml(&conf_str);
+-        assert!(
+-            result.is_err(),
+-            "excessive runtime_metrics_poll_time_histogram_buckets should fail validation"
+-        );
++        for conf in [
++            ServerConf {
++                max_blocking_threads: Some(0),
++                ..ServerConf::default()
++            },
++            ServerConf {
++                runtime_metrics_poll_time_histogram_resolution_micros: Some(0),
++                ..ServerConf::default()
++            },
++            ServerConf {
++                runtime_metrics_poll_time_histogram_buckets: Some(0),
++                ..ServerConf::default()
++            },
++            ServerConf {
++                runtime_metrics_poll_time_histogram_buckets: Some(
++                    MAX_RUNTIME_METRICS_POLL_TIME_HISTOGRAM_BUCKETS + 1,
++                ),
++                ..ServerConf::default()
++            },
++        ] {
++            assert!(conf.validate().is_err());
++        }
+     }
+ }

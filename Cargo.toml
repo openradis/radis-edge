@@ -1,0 +1,54 @@
+[package]
+name = "radis-edge"
+version = "0.1.0"
+description = "Self-hostable reference edge for the RADIS delivery profile: cache, stale serving, group invalidation, request collapsing"
+publish = false
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/openradis/radis-edge"
+# No rust-version is declared here: the monorepo's pinned-MSRV gate
+# (`cargo +1.85.0 check --locked ...`) covers radis-core, radis-http,
+# radis-tower and radis-check but deliberately does not include radis-edge
+# (Pingora's own floor is not independently verified against 1.85), so
+# `edition.workspace = true` in the monorepo does not carry a
+# `rust-version.workspace = true` for this crate either. Declaring 1.85 here
+# would be an unverified/false floor claim.
+
+[workspace]
+resolver = "3"
+members = [".", "demo/stampede"]
+exclude = ["third-party/pingora-core"]
+
+[dependencies]
+radis-core = "0.1.0"
+radis-http = "0.1.0"
+
+# Plain-HTTP proxy chassis; no TLS backend is enabled. The workspace pins
+# its YAML-free core patch and verifies the upstream source provenance.
+pingora = { version = "=0.9.1", features = ["proxy"] }
+async-trait = "0.1"
+
+bytes = "1"
+http = "1.1"
+httpdate = "1"
+tokio = { version = "1", features = ["sync", "time", "rt"] }
+
+clap = { version = "4", features = ["derive", "env"] }
+log = "0.4"
+env_logger = "0.11"
+
+[dev-dependencies]
+axum = "0.8"
+# Only so the test origin can answer without a `Content-Length`, which is
+# the one response framing a hand-written body of known size cannot produce.
+futures-util = { version = "0.3", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "process"] }
+reqwest = { version = "0.12", default-features = false }
+sfv = "0.10"
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[patch.crates-io]
+pingora-core = { path = "third-party/pingora-core" }

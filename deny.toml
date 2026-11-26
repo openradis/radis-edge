@@ -1,0 +1,78 @@
+# cargo-deny policy for the RADIS workspace.
+#
+# Run `cargo deny check` (or `cargo deny check advisories` / `licenses` /
+# `bans` / `sources` individually) from the repo root.
+
+[graph]
+all-features = false
+no-default-features = false
+
+[output]
+feature-depth = 1
+
+# ---------------------------------------------------------------------------
+# advisories — RUSTSEC database checks
+# ---------------------------------------------------------------------------
+[advisories]
+ignore = [
+    # These exceptions concern the Pingora dependency graph. Each reason
+    # names its use and review date; an exception is not a dependency repair.
+    #
+    # Reviewed 2026-11-06; revisit on Pingora/advisory/use change or by 2027-02-04.
+    { id = "RUSTSEC-2024-0388", reason = "Accepted 2026-11-06: derivative 2.2.0 is unmaintained and used at build time for Pingora PeerOptions Debug derivation; generated code remains in the dependency. Review on Pingora/advisory/use change or by 2027-02-04. owner: theo" },
+]
+
+# ---------------------------------------------------------------------------
+# licenses — allowlist covering the actual workspace dependency graph
+# ---------------------------------------------------------------------------
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.8
+
+# libFuzzer carries NCSA in addition to its MIT/Apache license.
+# This exception is limited to the fuzz-only dependency.
+[[licenses.exceptions]]
+name = "libfuzzer-sys"
+allow = ["NCSA"]
+
+# Pingora 0.9 uses const-random via flurry/ahash; its hash primitive is CC0.
+[[licenses.exceptions]]
+name = "tiny-keccak"
+allow = ["CC0-1.0"]
+
+[licenses.private]
+ignore = false
+
+# ---------------------------------------------------------------------------
+# bans — duplicate-version and banned-crate policy
+# ---------------------------------------------------------------------------
+[bans]
+deny = [{ name = "unsafe-libyaml" }, { name = "serde_yaml" }]
+multiple-versions = "warn"
+wildcards = "allow"
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+allow-workspace = false
+
+# ---------------------------------------------------------------------------
+# sources — only the crates.io registry is expected
+# ---------------------------------------------------------------------------
+[sources]
+unknown-registry = "warn"
+unknown-git = "warn"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[sources.allow-org]
+github = []
+gitlab = []
+bitbucket = []

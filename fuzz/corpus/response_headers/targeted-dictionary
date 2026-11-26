@@ -1,0 +1,1 @@
+max-age=600, stale-if-error=60, extension=("future" 1)

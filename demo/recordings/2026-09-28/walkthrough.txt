@@ -1,0 +1,101 @@
+
+════════════════════════════════════════════════════════════════════
+  1-2. Start the origin (slow, 300ms render) and radis-edge in front of it
+════════════════════════════════════════════════════════════════════
+$ origin --listen 127.0.0.1:3000 --delay-ms 300
+  » origin is up on 127.0.0.1:3000
+$ radis-edge --listen 127.0.0.1:8080 --origin 127.0.0.1:3000 --auth-token demo-secret --invalidate-origin http://127.0.0.1:8080
+  » radis-edge is up on 127.0.0.1:8080, forwarding to 127.0.0.1:3000
+
+════════════════════════════════════════════════════════════════════
+  3. Stampede: 2,000 concurrent cold requests for the same article
+════════════════════════════════════════════════════════════════════
+$ blast --url http://127.0.0.1:8080/article/42 --concurrency 2000 --requests 2000
+note: --concurrency 2000 needs a raised file-descriptor limit (ulimit -n) above that value; see demo/stampede/README.md
+stampede blast report — target: http://127.0.0.1:8080/article/42
+------------------------------------------------------------
+client requests : 2000
+  ok            : 2000
+  errors        : 0
+origin requests : 0 -> 1 (served during run: 1)
+edge status     : cache_hits=1999 collapsed=1999 stale_served=0 entries=1 invalidations=0
+latency         : p50=274.167762ms p90=303.690694ms p95=306.897974ms p99=307.625452ms p99.9=308.14504ms max=308.178153ms
+throughput      : 6481.5 req/s over 308.569005ms
+------------------------------------------------------------
+>>> 2000 client requests -> 1 origin request(s) <<<
+
+════════════════════════════════════════════════════════════════════
+  4. The same URL again: served straight from the edge's cache
+════════════════════════════════════════════════════════════════════
+$ curl -si http://127.0.0.1:8080/article/42
+cache-status: radis-edge; hit; ttl=58
+
+════════════════════════════════════════════════════════════════════
+  5. Edit the article DIRECTLY at the origin — bypassing the edge entirely
+════════════════════════════════════════════════════════════════════
+$ curl -X POST --data 'edited straight at the origin, edge never saw it' http://127.0.0.1:3000/article/42/edit
+  » the origin's copy has changed. The edge's cached copy has not.
+$ curl -si http://127.0.0.1:8080/article/42
+cache-status: radis-edge; hit; ttl=56
+<h1>Article 42</h1><p>Article 42 has not been edited yet.</p>
+  » still the OLD content — the edge doesn't know yet.
+
+════════════════════════════════════════════════════════════════════
+  6. Out-of-band invalidation: tell the edge directly, no origin round trip
+════════════════════════════════════════════════════════════════════
+$ curl -X POST -H 'Authorization: Bearer demo-secret' -H 'Cache-Group-Invalidation: "article:42"' -H 'RADIS-Invalidation-Origin: "http://127.0.0.1:8080"' -H 'Content-Length: 0' http://127.0.0.1:8080/.well-known/radis/invalidate
+HTTP/1.1 204 No Content
+
+════════════════════════════════════════════════════════════════════
+  7. The same URL again: the edge re-fetches and picks up the new content
+════════════════════════════════════════════════════════════════════
+$ curl -si http://127.0.0.1:8080/article/42
+cache-status: radis-edge; fwd=miss; fwd-status=200; stored
+<h1>Article 42</h1><p>edited straight at the origin, edge never saw it</p>
+  » fwd=miss; stored — the new content, straight from the origin.
+
+════════════════════════════════════════════════════════════════════
+  8. Kill the origin — and ask for the article anyway
+════════════════════════════════════════════════════════════════════
+
+  ####################################
+  ##   THE ORIGIN IS NOW DEAD.       ##
+  ####################################
+
+$ curl -si http://127.0.0.1:8080/article/42
+HTTP/1.1 200 OK
+cache-status: radis-edge; hit; ttl=58
+<h1>Article 42</h1><p>edited straight at the origin, edge never saw it</p>
+  » 200 — still served, straight from the edge. Nothing about the outage reaches the
+  » client: the application declared a shared TTL for this article, so within it the
+  » edge answers on the origin's behalf and the origin is free to be down.
+
+════════════════════════════════════════════════════════════════════
+  9. Invalidate the same group again — edge up, origin dead
+════════════════════════════════════════════════════════════════════
+$ curl -X POST -H 'Authorization: Bearer demo-secret' -H 'Cache-Group-Invalidation: "article:42"' -H 'RADIS-Invalidation-Origin: "http://127.0.0.1:8080"' -H 'Content-Length: 0' http://127.0.0.1:8080/.well-known/radis/invalidate
+HTTP/1.1 204 No Content
+  » 204 — invalidation only touches the edge's own index. It never needed the origin.
+
+════════════════════════════════════════════════════════════════════
+  10. The same URL again: origin dead, entry invalidated — what happens?
+════════════════════════════════════════════════════════════════════
+$ curl -si http://127.0.0.1:8080/article/42
+HTTP/1.1 502 Bad Gateway
+cache-status: radis-edge; fwd=stale; detail="invalidated"
+
+  » 502. And that is the correct answer.
+  » Invalidation is strict: an invalidated response is never served again until the
+  » origin has revalidated it — not fresh, not stale-while-revalidate, not
+  » stale-if-error. A cache cannot tell 'merely old' from 'known wrong', and an
+  » invalidation means the application has withdrawn that response from reuse.
+  » The bytes are still there — invalidation marks, it does not destroy, so the entry
+  » stays as a revalidation candidate. What the edge will not do is hand them to a
+  » client that has not had them revalidated. Note the header: it says so.
+
+  » Acts 8 and 10 are the same request against the same dead origin, one
+  » invalidation apart:
+  »   · cached, no invalidation  -> served, exactly as the application declared
+  »   · invalidated              -> fail closed, no exceptions
+  » Correctness by default; graceful degradation where the application asked for it.
+

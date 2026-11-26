@@ -1,0 +1,45 @@
+OpenRADIS's YAML-free Pingora-core 0.9.1 patch
+
+This directory contains the Apache-2.0 upstream crate (111 source/package files),
+with changes to Cargo.toml, src/server/configuration/mod.rs and
+src/protocols/http/date.rs. Upstream
+source/license ownership is retained. This is a local OpenRADIS patch, not an
+upstream Pingora release. UPSTREAM.json records the registry checksum, upstream
+commit and original file hashes; PATCHED.json records changed-file hashes;
+openradis.patch is the complete difference for review.
+
+Why: radis-edge constructs ServerConf in Rust and uses
+Server::new_with_opt_and_conf. It does not need the upstream YAML configuration
+parser, which transitively requires the unmaintained unsafe-libyaml crate.
+
+Changes:
+- Remove serde_yaml from Cargo dependencies, with no replacement YAML parser.
+- Construct ServerConf::new version-1 defaults directly, preserving validation.
+- YAML input/file-loading methods fail explicitly before parsing or file access.
+  The error does not echo input or file paths. Server::new with a configuration
+  file option therefore fails; there is no silent fallback to defaults.
+- Remove YAML serialization (to_yaml). Serde derives and direct ServerConf use
+  remain available; OpenRADIS startup behavior is unchanged.
+- Replace configuration YAML tests with programmatic default/override/validation
+  tests plus explicit refusal and no-input-reflection checks.
+- Use the existing httpdate dependency to format HTTP Date headers, removing
+  the only direct use of chrono (unmaintained, RUSTSEC-2026-0543). The
+  per-second cache and the IMF-fixdate wire format are preserved.
+- Mark this local crate publish=false. It must not be published as upstream.
+
+Cargo.toml at the workspace root and edge/radis-edge/fuzz/Cargo.toml both select
+this copy with [patch.crates-io]. The edge pins Pingora 0.9.1. Root cargo-deny bans
+serde_yaml and unsafe-libyaml. lint_patched_dependencies.py checks all lockfiles,
+source provenance, and that both resolved graphs use this exact local core.
+
+The first-party unsafe-code lint excludes only this third-party directory; its
+111 upstream files are checked against UPSTREAM.json/PATCHED.json independently.
+Vendoring does not turn Pingora's existing unsafe code into first-party code or
+make it memory-safe. No arbitrary third-party directory receives an exemption.
+
+Maintenance: on any Pingora upgrade, review upstream changes/security fixes,
+rebase the patch, regenerate provenance from the verified crate archive,
+and run configuration tests, edge integrations, checker behavioral self-test,
+fuzz compilation, Clippy and dependency checks. Do not merely update hashes to
+accept unexplained changes. Prefer an upstream way to omit YAML when available.
+No changes have been sent upstream by this task.
