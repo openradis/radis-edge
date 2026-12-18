@@ -37,6 +37,14 @@ allow = [
 ]
 confidence-threshold = 0.8
 
+# zstd-sys 2.2.0 bundles zstd 1.6.0. Its legacy decoders carry
+# LICENSE.BSD-2-Clause alongside LICENSE.BSD-3-Clause. Both texts
+# accompany the Linux release in the dependency notices.
+[[licenses.exceptions]]
+name = "zstd-sys"
+version = "=2.2.0"
+allow = ["BSD-2-Clause"]
+
 # libFuzzer carries NCSA in addition to its MIT/Apache license.
 # This exception is limited to the fuzz-only dependency.
 [[licenses.exceptions]]
