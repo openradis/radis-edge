@@ -89,22 +89,21 @@ For a reproducible build, record `rustc --version`, `cargo --version`, the
 source revision, the resolved lockfile and the effective build configuration.
 Use the standalone repository's build instructions and CI for its own graph.
 
-## Building before the crates are published
+## Install or build
 
-`radis-core`, `radis-http`, and the demo's `radis-tower` dependency are
-ordinary crates.io version dependencies in this standalone mirror. Until
-those v0.1 crates are published, point Cargo at a sibling `radis` checkout
-without changing the committed manifests:
+On Debian or Ubuntu amd64, the [OpenRADIS install guide](https://openradis.org/install.html#debian-and-ubuntu)
+offers a signed package source for the reference edge and the local demo. The
+packages install commands without starting a service.
+
+To build from this checkout, use the committed lockfile. The SDK dependencies
+resolve from crates.io.
 
 ```sh
-cargo build --workspace \
-  --config 'patch.crates-io.radis-core.path="/path/to/radis/crates/radis-core"' \
-  --config 'patch.crates-io.radis-http.path="/path/to/radis/crates/radis-http"' \
-  --config 'patch.crates-io.radis-tower.path="/path/to/radis/crates/radis-tower"'
+cargo build --release --workspace --locked
 ```
 
-Phase C replaces this development override with the published graph,
-commits the final `Cargo.lock`, and enables the locked CI jobs.
+The [walkthrough](https://openradis.org/operate.html#demo) exercises article 42
+using a loopback origin, the reference edge and a local client.
 
 ## Running it
 
